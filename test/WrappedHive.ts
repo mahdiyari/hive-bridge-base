@@ -46,7 +46,7 @@ const NAMES = {
   unpause: ['startedAt'],
 }
 
-/** What the operators sign, the same as hash() in EthereumService.ts of hive-bridge */
+/** What the operators sign, the same as hash() in BaseService.ts of hive-bridge */
 const hash = (
   domain: { verifyingContract: Hex; chainId: number; name?: string },
   method: keyof typeof NAMES,

@@ -8,7 +8,7 @@ import "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 import "@openzeppelin/contracts/utils/math/Math.sol";
 import "@openzeppelin/contracts/utils/structs/EnumerableSet.sol";
 
-/// @title WrappedHive - HIVE or HBD of the Hive blockchain on Ethereum
+/// @title WrappedHive - HIVE or HBD of the Hive blockchain on Base
 /// @notice One contract for each of the two tokens. The operators of the bridge govern it
 /// with signatures, which anyone can send
 /// @dev The operators sign EIP-712 typed data with the domain of ERC20Permit: the name of the
@@ -53,8 +53,8 @@ contract WrappedHive is ERC20, ERC20Permit, Pausable {
         string username;
     }
 
-    /// @dev Everyone reads them with getBurns(). The nodes would need too many requests to
-    /// find the events in all the blocks
+    /// @dev Everyone reads them with getBurns(). Base has five blocks per second, so the nodes
+    /// would need too many requests to find the events
     Burn[] private burns;
 
     /// @param id The index in the list of the burns
