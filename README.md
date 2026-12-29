@@ -1,1 +1,73 @@
-# hive-bridge-base
+# hive-bridge-eth
+
+`WrappedHive.sol` is the Ethereum side of [hive-bridge](https://github.com/mahdiyari/hive-bridge). It is deployed twice: once for HIVE (wHIVE) and once for HBD (wHBD). Both are ERC-20 tokens with 3 decimals, like on Hive.
+
+- **Wrap:** send HIVE or HBD to the treasury account on Hive with the memo `ETH:<your Ethereum address>`. The operators of the bridge sign the deposit. When there are enough signatures, call `wrap` with them from that address. This is possible for 30 days after the deposit, and a pause doesn't extend this time. After that the operators can [pay it back on Hive](https://github.com/mahdiyari/hive-bridge#paying-a-deposit-back-by-hand).
+- **Unwrap:** call `unwrap` with the amount (at least 1.000) and your Hive username. The operators pay it out on Hive when the block is final, after about 15 minutes.
+- **Governance:** the operators sign every change of the signers and the threshold, and the end of a pause. For the start of a pause one of them is enough. Anyone can send the signatures to the contract, for one day after the start of the vote. A newer vote about the same operator, the threshold or the pause makes the older ones useless, but only once it is executed in the contract.
+
+What each function needs is described in [the contract](contracts/WrappedHive.sol).
+
+There are two contracts, and every vote is needed on both of them.
+
+If keys are stolen: [pause](https://github.com/mahdiyari/hive-bridge#pausing-in-an-emergency) (the exact steps for both contracts), replace the keys or remove their operators, and start the vote for the end of the pause only after that. Anyone can send a finished vote, also in one transaction with a bad claim. So if there is a new danger during a pause, start another pause and send it to the contract at once. It stops the older votes for the end if it arrives before them. Never add a stolen key again, because its old signatures would count again. The same helps against an operator who pauses without a reason.
+
+Every operator has one key, and a vote to add the operator again [replaces it](https://github.com/mahdiyari/hive-bridge#changing-the-operators-a-key-or-the-threshold) in one step. Until then the old one can still sign, so keep it until the vote is executed on both contracts.
+
+Always keep the threshold below the number of signers. Otherwise one lost key or one bad operator blocks everything for good. The signature of an operator doesn't count for their own removal, and a higher threshold needs as many signatures as it asks for. So start the vote for a higher one only after the new signer is added. If another operator takes the place of one, add them before the removal, and after any other removal add someone soon.
+
+## Development
+
+Node.js 22 or newer.
+
+```sh
+npm ci
+npm run build
+npm test
+```
+
+## Deployment
+
+The contract can't be changed later, and nobody has special rights on it, also not the account which deploys it.
+
+1. Write all the operators and the threshold to `ignition/parameters.json`. The threshold must be more than half of the operators, but not all of them.
+
+   ```json
+   {
+     "WrappedHive": {
+       "signers": [
+         { "username": "alice", "addr": "0x..." },
+         { "username": "bob", "addr": "0x..." },
+         { "username": "carol", "addr": "0x..." }
+       ],
+       "threshold": 2
+     }
+   }
+   ```
+
+   The address of an operator belongs to their active key on Hive. It is in `getAllSigners` of a contract where they are a signer already. Otherwise run this in the folder of hive-bridge after `npm ci`, with their public active key from a block explorer of Hive:
+
+   ```sh
+   node -p "require('ethers').computeAddress('0x' + Buffer.from(require('hive-tx').PublicKey.from('STM...').key).toString('hex'))"
+   ```
+
+2. Deploy both tokens and publish the source on Etherscan. For Ethereum itself use `mainnet`, `MAINNET_...` and `chain-1`.
+
+   ```sh
+   npx hardhat keystore set SEPOLIA_RPC_URL
+   npx hardhat keystore set SEPOLIA_PRIVATE_KEY
+   npx hardhat keystore set ETHERSCAN_API_KEY
+   npm test
+   npm run deploy -- --network sepolia
+   npx hardhat ignition verify chain-11155111 --network sepolia
+   ```
+
+   After a lost connection run the same command again, it goes on where it stopped. If you changed the parameters, if it still fails, or for new contracts on the same network, add `--deployment-id <new name>` to `deploy`, and use this name for `verify`.
+
+3. Commit `ignition/parameters.json` and `ignition/deployments`.
+4. Every operator checks both contracts on Etherscan: the source is verified and the same as here, and `name`, `symbol`, `getAllSigners` and `multisigThreshold` are what was agreed. `totalSupply` must be 0.
+5. Only then set the addresses in hive-bridge and in the web UI. If they replace other contracts, do it in [this order](https://github.com/mahdiyari/hive-bridge#replacing-a-contract), otherwise a deposit can be claimed on both. The node of an operator logs a warning if their key is not a signer.
+
+## License
+
+GPL-3.0

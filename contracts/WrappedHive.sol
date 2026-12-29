@@ -1,0 +1,338 @@
+// SPDX-License-Identifier: GPL-3.0
+pragma solidity ^0.8.30;
+
+import "@openzeppelin/contracts/token/ERC20/ERC20.sol";
+import "@openzeppelin/contracts/token/ERC20/extensions/ERC20Permit.sol";
+import "@openzeppelin/contracts/utils/Pausable.sol";
+import "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
+import "@openzeppelin/contracts/utils/structs/EnumerableSet.sol";
+
+/// @title WrappedHive - HIVE or HBD of the Hive blockchain on Ethereum
+/// @notice One contract for each of the two tokens. The operators of the bridge govern it
+/// with signatures, which anyone can send
+/// @dev The operators sign the keccak256 hash of the values with a ; between them, without a
+/// prefix. Only one value of a message can have a variable length, otherwise two different
+/// messages could have the same bytes
+contract WrappedHive is ERC20, ERC20Permit, Pausable {
+    using EnumerableSet for EnumerableSet.AddressSet;
+
+    /// @notice The claimed deposits, by the transaction on Hive and the operation in it
+    mapping(string trx_id => mapping(uint32 op_in_trx => bool))
+        public hasMinted;
+
+    /// @notice The least that can be unwrapped (3 decimals), because every payout costs
+    /// the treasury a transaction on Hive
+    uint256 public constant MIN_UNWRAP = 1000;
+
+    /// @dev Everyone reads them with getAllSigners()
+    EnumerableSet.AddressSet private signers;
+    mapping(address signer => string hiveUsername) private usernames;
+    mapping(string hiveUsername => address signer) private addresses;
+
+    /// @notice An operator of the bridge
+    struct Signer {
+        string username;
+        address addr;
+    }
+
+    /// @notice How many signers must sign, except for a pause (one) and a higher threshold
+    /// (as many as it asks for)
+    uint8 public multisigThreshold;
+
+    /// @notice Start time of the last executed proposal about each subject: the keccak256
+    /// hash of the username of an operator, "threshold" or "pause". It makes itself and the
+    /// older ones about the same subject useless. Not the others, or a thief could send a
+    /// finished one to stop the removal of his key
+    mapping(bytes32 subject => uint256 startedAt) public lastProposal;
+
+    /// @notice The nodes pay out every burn on Hive
+    event Unwrap(address indexed messenger, uint256 amount, string username);
+
+    /// @notice A deposit was claimed
+    event Wrap(
+        address indexed recipient,
+        uint256 amount,
+        string trxId,
+        uint32 opInTrx
+    );
+    event SignerAdded(address indexed signer, string username);
+    event SignerRemoved(address indexed signer, string username);
+    event MultisigThresholdUpdated(uint8 oldThreshold, uint8 newThreshold);
+
+    /// @notice Only good signatures from different signers count
+    error NotEnoughSignatures();
+    /// @notice The proposal is older than a day, not newer than the last one about the same
+    /// subject, or from the future
+    error InvalidProposalTime();
+    /// @notice The address is already a signer, or a username is twice in the constructor
+    error SignerAlreadyExists();
+    error SignerDoesNotExist();
+    /// @notice The threshold must be from 1 to the number of signers
+    error InvalidThreshold();
+    error InvalidUsername();
+    /// @notice The time for the claim of this deposit is over
+    error ClaimExpired();
+    error AlreadyMinted();
+    error MustBeNonZero();
+    error AmountTooLow();
+
+    /// @param name The name of the token (e.g., "Wrapped HIVE")
+    /// @param symbol The symbol of the token (e.g., "wHIVE")
+    /// @param initialSigners All the operators, so nobody has to vote right after this
+    /// @param threshold How many of them must sign
+    constructor(
+        string memory name,
+        string memory symbol,
+        Signer[] memory initialSigners,
+        uint8 threshold
+    ) ERC20(name, symbol) ERC20Permit(name) {
+        for (uint256 i = 0; i < initialSigners.length; i++) {
+            _addSigner(initialSigners[i].addr, initialSigners[i].username);
+        }
+        _setThreshold(threshold);
+    }
+
+    // A proposal of the operators is one of the next five functions. They all take the time
+    // when it started (of the Hive block with the first vote, in seconds) and the signatures.
+    // All of them also work during a pause, so that stolen keys can be removed before its end
+
+    /// @notice Changes how many signatures are needed
+    /// @dev Message: "updateMultisigThreshold;{newThreshold};{startedAt};{contract};{chainId}"
+    function updateMultisigThreshold(
+        uint8 newThreshold,
+        uint256 startedAt,
+        bytes[] calldata signatures
+    ) external {
+        _checkProposal(
+            "threshold",
+            // A higher one needs as many as it asks for, so it can be reached after this
+            newThreshold > multisigThreshold ? newThreshold : multisigThreshold,
+            abi.encodePacked("updateMultisigThreshold;", newThreshold),
+            startedAt,
+            signatures
+        );
+        _setThreshold(newThreshold);
+    }
+
+    /// @notice Adds an operator, or replaces the key of one in the same step. If it had to be
+    /// removed first, the others could be too few to add the new one
+    /// @param addr The new key, which can't be the one of any present signer
+    /// @param username Hive username of the operator (3-16 characters)
+    /// @dev Message: "addSigner;{addr};{username};{startedAt};{contract};{chainId}"
+    function addSigner(
+        address addr,
+        string calldata username,
+        uint256 startedAt,
+        bytes[] calldata signatures
+    ) external {
+        _checkProposal(
+            keccak256(bytes(username)),
+            multisigThreshold,
+            abi.encodePacked("addSigner;", addr, ";", username),
+            startedAt,
+            signatures
+        );
+        address old = addresses[username];
+        if (old != address(0) && old != addr) {
+            _removeSigner(username);
+        }
+        _addSigner(addr, username);
+    }
+
+    /// @notice Removes an operator. The others must be enough for the threshold
+    /// @dev Message: "removeSigner;{username};{startedAt};{contract};{chainId}"
+    function removeSigner(
+        string calldata username,
+        uint256 startedAt,
+        bytes[] calldata signatures
+    ) external {
+        // First, so only the others count and they are enough for the threshold after it
+        _removeSigner(username);
+        _checkProposal(
+            keccak256(bytes(username)),
+            multisigThreshold,
+            abi.encodePacked("removeSigner;", username),
+            startedAt,
+            signatures
+        );
+    }
+
+    /// @notice Stops every wrap, unwrap and transfer. One signer is enough, because it is
+    /// urgent. The others can still remove a bad one during the pause, and only then end it
+    /// @dev Message: "pause;{startedAt};{contract};{chainId}"
+    function pause(uint256 startedAt, bytes[] calldata signatures) external {
+        _checkProposal("pause", 1, "pause", startedAt, signatures);
+        // Another one during a pause only stops the votes for the end which started before it
+        if (!paused()) {
+            _pause();
+        }
+    }
+
+    /// @notice Ends the pause
+    /// @dev Message: "unpause;{startedAt};{contract};{chainId}"
+    function unpause(uint256 startedAt, bytes[] calldata signatures) external {
+        _checkProposal(
+            "pause",
+            multisigThreshold,
+            "unpause",
+            startedAt,
+            signatures
+        );
+        _unpause();
+    }
+
+    /// @notice Claims a deposit on Hive. Only the address in its memo can do it
+    /// @dev Message: "wrap;{address};{amount};{trx_id};{op_in_trx};{deadline};{contract};{chainId}"
+    /// @param amount Token amount (3 decimals, e.g., 1.000 HIVE = 1000)
+    /// @param trx_id Transaction ID of the deposit on Hive
+    /// @param op_in_trx Position of the transfer in the transaction
+    /// @param deadline Last second for the claim. A pause doesn't extend it. After it the
+    /// operators can safely pay the deposit back on Hive if hasMinted is still false
+    function wrap(
+        uint256 amount,
+        string calldata trx_id,
+        uint32 op_in_trx,
+        uint256 deadline,
+        bytes[] calldata signatures
+    ) external {
+        require(block.timestamp <= deadline, ClaimExpired());
+        _checkSignatures(
+            multisigThreshold,
+            abi.encodePacked(
+                "wrap;",
+                msg.sender,
+                ";",
+                amount,
+                ";",
+                trx_id,
+                ";",
+                op_in_trx,
+                ";",
+                deadline
+            ),
+            signatures
+        );
+        require(!hasMinted[trx_id][op_in_trx], AlreadyMinted());
+        hasMinted[trx_id][op_in_trx] = true;
+        _mint(msg.sender, amount);
+        emit Wrap(msg.sender, amount, trx_id, op_in_trx);
+    }
+
+    /// @notice Burns tokens, and the operators pay the same amount on Hive
+    /// @param amount Token amount to burn (3 decimals), at least MIN_UNWRAP
+    /// @param username Hive account which gets the payout. Nobody checks here if it exists
+    function unwrap(uint256 amount, string calldata username) external {
+        // Not the limits of today, because Hive can allow longer usernames later
+        uint256 len = bytes(username).length;
+        require(len >= 1 && len <= 512, InvalidUsername());
+        require(amount >= MIN_UNWRAP, AmountTooLow());
+        _burn(msg.sender, amount);
+        emit Unwrap(msg.sender, amount, username);
+    }
+
+    /// @notice The same as HIVE and HBD
+    function decimals() public pure override returns (uint8) {
+        return 3;
+    }
+
+    function getAllSigners() external view returns (Signer[] memory all) {
+        all = new Signer[](signers.length());
+        for (uint256 i = 0; i < all.length; i++) {
+            address addr = signers.at(i);
+            all[i] = Signer({username: usernames[addr], addr: addr});
+        }
+    }
+
+    function _addSigner(address addr, string memory username) private {
+        // Otherwise every malformed signature would be one of this signer
+        require(addr != address(0), MustBeNonZero());
+        uint256 len = bytes(username).length;
+        require(len >= 3 && len <= 16, InvalidUsername());
+        // Nobody can sign twice, neither with two names nor with two keys
+        require(
+            signers.add(addr) && addresses[username] == address(0),
+            SignerAlreadyExists()
+        );
+        usernames[addr] = username;
+        addresses[username] = addr;
+        emit SignerAdded(addr, username);
+    }
+
+    function _removeSigner(string memory username) private {
+        // Address 0 for an unknown name, and that is never a signer
+        address addr = addresses[username];
+        require(signers.remove(addr), SignerDoesNotExist());
+        delete usernames[addr];
+        delete addresses[username];
+        emit SignerRemoved(addr, username);
+    }
+
+    function _setThreshold(uint8 threshold) private {
+        require(
+            threshold > 0 && threshold <= signers.length(),
+            InvalidThreshold()
+        );
+        emit MultisigThresholdUpdated(multisigThreshold, threshold);
+        multisigThreshold = threshold;
+    }
+
+    /// @dev Every proposal works once and for one day, the same as in the nodes. After that
+    /// its signatures are useless, also when it never had enough of them. One from the future
+    /// would block its subject until then
+    function _checkProposal(
+        bytes32 subject,
+        uint256 needed,
+        bytes memory action,
+        uint256 startedAt,
+        bytes[] calldata signatures
+    ) private {
+        require(
+            startedAt > lastProposal[subject] &&
+                startedAt <= block.timestamp &&
+                block.timestamp <= startedAt + 1 days,
+            InvalidProposalTime()
+        );
+        _checkSignatures(
+            needed,
+            abi.encodePacked(action, ";", startedAt),
+            signatures
+        );
+        lastProposal[subject] = startedAt;
+    }
+
+    /// @dev Skips the signatures which don't count, because one of a removed signer must not
+    /// stop a claim or a pause. Stops as soon as there are enough
+    /// @param message What was signed, without the contract and the chain id at its end
+    function _checkSignatures(
+        uint256 needed,
+        bytes memory message,
+        bytes[] calldata signatures
+    ) private view {
+        bytes32 hash = keccak256(
+            abi.encodePacked(message, ";", address(this), ";", block.chainid)
+        );
+        address[] memory seen = new address[](needed);
+        uint256 count = 0;
+        for (uint256 i = 0; i < signatures.length && count < seen.length; i++) {
+            // Address 0 for a malformed signature, and that is never a signer
+            (address signer, , ) = ECDSA.tryRecover(hash, signatures[i]);
+            bool counts = signers.contains(signer);
+            for (uint256 j = 0; j < count; j++) {
+                counts = counts && seen[j] != signer;
+            }
+            if (counts) {
+                seen[count++] = signer;
+            }
+        }
+        require(count == seen.length, NotEnoughSignatures());
+    }
+
+    /// @dev Every mint, burn and transfer comes here, so nothing moves during a pause
+    function _update(
+        address from,
+        address to,
+        uint256 value
+    ) internal override whenNotPaused {
+        super._update(from, to, value);
+    }
+}
