@@ -301,7 +301,7 @@ describe('WrappedHive', () => {
     await revertWithCustomError(
       write.wrap([user.address, 5000n, TRX, 1, end, second]),
       contract,
-      'ClaimExpired'
+      'DepositExpired'
     )
   })
 

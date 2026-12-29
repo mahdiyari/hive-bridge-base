@@ -88,7 +88,7 @@ contract WrappedHive is ERC20, ERC20Permit, Pausable {
     error InvalidThreshold();
     error InvalidUsername();
     /// @notice The time for the mint of this deposit is over
-    error ClaimExpired();
+    error DepositExpired();
     error AlreadyMinted();
     error MustBeNonZero();
     error AmountTooLow();
@@ -229,7 +229,7 @@ contract WrappedHive is ERC20, ERC20Permit, Pausable {
         uint256 deadline,
         bytes[] calldata signatures
     ) external {
-        require(block.timestamp <= deadline, ClaimExpired());
+        require(block.timestamp <= deadline, DepositExpired());
         // Before the signatures, so if two nodes send the same mint the second fails cheaply
         require(!hasMinted[trxId][opInTrx], AlreadyMinted());
         _checkSignatures(
