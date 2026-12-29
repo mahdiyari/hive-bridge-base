@@ -44,10 +44,12 @@ contract WrappedHive is ERC20, ERC20Permit, Pausable {
     /// finished one to stop the removal of his key
     mapping(bytes32 subject => uint256 startedAt) public lastProposal;
 
-    /// @notice A burn, which the nodes pay out on Hive
+    /// @notice A burn, which the nodes pay out on Hive. If the username doesn't exist there, the
+    /// operators ask the messenger, who burned
     struct Burn {
+        address messenger;
+        uint64 time;
         uint256 amount;
-        uint256 time;
         string username;
     }
 
@@ -260,7 +262,12 @@ contract WrappedHive is ERC20, ERC20Permit, Pausable {
         _burn(msg.sender, amount);
         emit Unwrap(burns.length, msg.sender, amount, username);
         burns.push(
-            Burn({amount: amount, time: block.timestamp, username: username})
+            Burn({
+                messenger: msg.sender,
+                time: uint64(block.timestamp),
+                amount: amount,
+                username: username
+            })
         );
     }
 

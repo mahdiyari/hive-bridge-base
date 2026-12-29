@@ -329,18 +329,20 @@ describe('WrappedHive', () => {
 
   it('keeps a list of the burns for the nodes', async () => {
     const { read, write } = await deployWithTokens(10000n)
+    await write.transfer([other.address, 5000n])
     const MAX = 2n ** 256n - 1n
     assert.equal(await read.burnCount(), 0n)
     assert.deepEqual(await read.getBurns([0n, MAX]), [])
     const start = await now()
     const burns = ['alice', 'b'.repeat(512), 'carol'].map((username, i) => ({
-      amount: 1000n + BigInt(i),
+      messenger: getAddress((i === 1 ? other : user).address),
       time: start + 10n * BigInt(i),
+      amount: 1000n + BigInt(i),
       username,
     }))
-    for (const { amount, time, username } of burns) {
+    for (const { messenger, time, amount, username } of burns) {
       await networkHelpers.time.setNextBlockTimestamp(time)
-      await write.unwrap([amount, username])
+      await write.unwrap([amount, username], { account: messenger })
     }
     assert.equal(await read.burnCount(), 3n)
     for (const [from, limit, expected] of [
