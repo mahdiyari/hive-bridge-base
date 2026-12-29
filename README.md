@@ -2,9 +2,9 @@
 
 `WrappedHive.sol` is the Base side of [hive-bridge](https://github.com/mahdiyari/hive-bridge). It is deployed twice: once for HIVE (wHIVE) and once for HBD (wHBD). Both are ERC-20 tokens with 3 decimals, like on Hive.
 
-- **Wrap:** send HIVE or HBD to the treasury account on Hive with the memo `BASE:<your Base address>`, with the same capital and small letters in the address as your wallet shows. The operators of the bridge sign the deposit, and when there are enough signatures a node mints the tokens for this address. You do nothing on Base and need no ETH there. If no node does it, anyone can send the signatures from the API of a node to `wrap` instead, and the tokens still go to the address in the memo. This is possible for 30 days after the deposit, and a pause doesn't extend this time. After that the operators can [pay it back on Hive](https://github.com/mahdiyari/hive-bridge#paying-a-deposit-back-by-hand).
+- **Wrap:** send HIVE or HBD to the treasury account on Hive with the memo `BASE:<your Base address>`, with the same capital and small letters in the address as your wallet shows. The operators of the bridge sign the deposit, and when there are enough signatures a node mints the tokens for this address. You do nothing on Base and need no ETH there. This can't be undone, so use only the address of a wallet which you control on Base, not one of an exchange or of a multisig which exists only on Ethereum. If no node does it, anyone can send the signatures from the API of a node to `wrap` instead, and the tokens still go to the address in the memo. This is possible for 30 days after the deposit, and a pause doesn't extend this time. After that the operators can [pay it back on Hive](https://github.com/mahdiyari/hive-bridge#paying-a-deposit-back-by-hand).
 - **Fee:** the nodes keep 0.3% of every deposit, rounded up to the next 0.001, and only they know this fee: the contract mints the amount which the operators signed.
-- **Unwrap:** call `unwrap` with the amount (at least 1.000) and your Hive username. The operators pay it out on Hive when the block is final, usually after 15 to 25 minutes. The contract keeps a list of all the burns for them (`burnCount` and `getBurns`).
+- **Unwrap:** call `unwrap` with the amount (at least 1.000) and your Hive username. The operators pay it out on Hive when the block is final, after about 20 minutes. The contract keeps a list of all the burns for them (`burnCount` and `getBurns`).
 - **Governance:** the operators sign every change of the signers and the threshold, and the end of a pause. For the start of a pause one of them is enough. Anyone can send the signatures to the contract, for one day after the start of the vote. A newer vote about the same operator, the threshold or the pause makes the older ones useless, but only once it is executed in the contract.
 
 What each function needs is described in [the contract](contracts/WrappedHive.sol).
@@ -67,7 +67,7 @@ The contract can't be changed later, and nobody has special rights on it, also n
 
 3. Commit `ignition/parameters.json` and `ignition/deployments`.
 4. Every operator checks both contracts on Basescan: the source is verified and the same as here, and `name`, `symbol`, `getAllSigners` and `multisigThreshold` are what was agreed. `totalSupply` must be 0.
-5. Only then set the addresses in hive-bridge and in the web UI. If they replace other contracts, do it in [this order](https://github.com/mahdiyari/hive-bridge#replacing-a-contract), otherwise a deposit can be minted on both. The node of an operator logs a warning if their key is not a signer.
+5. Only then set the addresses in hive-bridge and in the web UI. Base and Base Sepolia need different treasuries on Hive, because the contracts can have the same address on both, and then nobody can tell their payouts apart. If they replace other contracts, do it in [this order](https://github.com/mahdiyari/hive-bridge#replacing-a-contract), otherwise a deposit can be minted on both. A contract which is paused for good also locks the tokens of everyone who still has some. The node of an operator logs a warning if their key is not a signer.
 
 ## License
 
