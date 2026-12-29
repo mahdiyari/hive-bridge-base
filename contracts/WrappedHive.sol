@@ -219,8 +219,9 @@ contract WrappedHive is ERC20, ERC20Permit, Pausable {
     /// @param amount Token amount (3 decimals, e.g., 1.000 HIVE = 1000)
     /// @param trxId Transaction ID of the deposit on Hive
     /// @param opInTrx Position of the transfer in the transaction
-    /// @param deadline Last second for the mint. A pause doesn't extend it. After it the
-    /// operators can safely pay the deposit back on Hive if hasMinted is still false
+    /// @param deadline Last second for the mint. A pause doesn't extend it. The clock
+    /// of Base can be behind after an outage. So the operators can safely pay the deposit back
+    /// on Hive once a finalized block is from after it and hasMinted is still false there
     function wrap(
         address recipient,
         uint256 amount,
