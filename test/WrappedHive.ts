@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { network } from 'hardhat'
 import {
-  encodePacked,
   getAddress,
+  hashTypedData,
   type Hex,
   keccak256,
   pad,
@@ -33,17 +33,34 @@ type Value = [type: string, value: unknown]
 type Method =
   'addSigner' | 'removeSigner' | 'updateMultisigThreshold' | 'pause' | 'unpause'
 
-/** What the operators sign, the same as hasher() in EthereumService.ts of hive-bridge */
-const hash = (contract: Hex, chain: number, ...values: Value[]) => {
-  const parts = [...values, ['address', contract], ['uint256', chain]]
-    .flatMap((value) => [value, ['string', ';']])
-    .slice(0, -1)
-  return keccak256(
-    encodePacked(
-      parts.map(([type]) => type as string),
-      parts.map(([, value]) => value)
-    )
-  )
+/** The names of the values in every message */
+const NAMES = {
+  wrap: ['recipient', 'amount', 'trxId', 'opInTrx', 'deadline'],
+  addSigner: ['addr', 'username', 'startedAt'],
+  removeSigner: ['username', 'startedAt'],
+  updateMultisigThreshold: ['newThreshold', 'startedAt'],
+  pause: ['startedAt'],
+  unpause: ['startedAt'],
+}
+
+/** What the operators sign, the same as hash() in EthereumService.ts of hive-bridge */
+const hash = (
+  domain: { verifyingContract: Hex; chainId: number; name?: string },
+  method: keyof typeof NAMES,
+  ...values: Value[]
+) => {
+  const primaryType = method[0].toUpperCase() + method.slice(1)
+  const fields = NAMES[method].map((name, i) => ({
+    name,
+    type: values[i][0],
+    value: values[i][1],
+  }))
+  return hashTypedData({
+    domain: { name: 'Wrapped HIVE', version: '1', ...domain },
+    types: { [primaryType]: fields },
+    primaryType,
+    message: Object.fromEntries(fields.map(({ name, value }) => [name, value])),
+  })
 }
 const sign = (hash: Hex, signers: number[]) =>
   Promise.all(signers.map((i) => operators[i].account.sign({ hash })))
@@ -57,9 +74,8 @@ const signWrap = (
 ) =>
   sign(
     hash(
-      contract,
-      chain,
-      ['string', 'wrap'],
+      { verifyingContract: contract, chainId: chain },
+      'wrap',
       ['address', to],
       ['uint256', amount],
       ['string', trx],
@@ -81,7 +97,8 @@ const signed = async (
 ) => {
   startedAt ??= await now()
   const start: Value = ['uint256', startedAt]
-  const message = hash(address, chainId, ['string', method], ...args, start)
+  const domain = { verifyingContract: address, chainId }
+  const message = hash(domain, method, ...args, start)
   return { startedAt, signatures: await sign(message, signers) }
 }
 const propose = async (
@@ -599,33 +616,37 @@ describe('WrappedHive', () => {
 
   it('has the same messages as the nodes', () => {
     // The same ones are in tests/bytes.test.ts of hive-bridge
-    const contract = '0x88A8BFef536594416dE82A75e6E9be7c27dF39d8'
+    const domain = {
+      name: 'Wrapped HBD',
+      verifyingContract: '0x88A8BFef536594416dE82A75e6E9be7c27dF39d8',
+      chainId: 84532,
+    } as const
     const address: Value = ['address', `0x${'11'.repeat(20)}`]
     const start: Value = ['uint256', 7]
-    const make = (...values: Value[]) => hash(contract, 11155111, ...values)
     assert.deepEqual(
       [
-        make(
-          ['string', 'wrap'],
+        hash(
+          domain,
+          'wrap',
           address,
           ['uint256', 16001],
           ['string', TRX],
           ['uint32', 3],
           ['uint256', 7]
         ),
-        make(['string', 'addSigner'], address, ['string', 'alice'], start),
-        make(['string', 'removeSigner'], ['string', 'alice'], start),
-        make(['string', 'updateMultisigThreshold'], ['uint8', 3], start),
-        make(['string', 'pause'], start),
-        make(['string', 'unpause'], start),
+        hash(domain, 'addSigner', address, ['string', 'alice'], start),
+        hash(domain, 'removeSigner', ['string', 'alice'], start),
+        hash(domain, 'updateMultisigThreshold', ['uint8', 3], start),
+        hash(domain, 'pause', start),
+        hash(domain, 'unpause', start),
       ],
       [
-        '0xe43c19554249d5940ecb7d9db6871be5261390cf811b462ca12970eafbfef01a',
-        '0xf188f9dc63e9545dca8334cd034fb0cb277d899a314d2b3f4b240c3506239fc9',
-        '0x7b8ca72518be38e3bb79f6b2fa7c8436909e15bb8fe9680b0231078d23062c41',
-        '0xe0c9b3945867c416fdf0b87eb7cc5607b103909dc98fcfe0b4564ed365720d5b',
-        '0x1352bdec113c4d7d1a3c1241b982af4d98037ba62bf0672367151145c4d4c518',
-        '0x9020076862e8d40fcdf95160d4ac7e7c051ae9972b0b658583064eb642ced6f7',
+        '0xf190a4143cac781f047a4a6123f690eff59da271e7e2347543ad4b61a0c2417e',
+        '0x969efae1b472971bda0cdc1ba2e9cbdf485b5aebf37a9d0c026feecb9fab4e29',
+        '0xe775a71f230653b2a2c4617250c6ba5ca3e99cffaea66e7628c092b7323d3752',
+        '0x11ed4088352ebe09952341287b408ab7f0bb7829f25b87eeb8387c9cfdeabc8d',
+        '0x210505ca9fac5c4d33ce8289822d0d91e2fbd07223bb1cfda9012a180d5ac667',
+        '0x28f2d2c2bd96c2611ff07b51dc6cc7f75f92d9d9dbcc0dc05721db4ad06be90e',
       ]
     )
   })

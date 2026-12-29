@@ -10,9 +10,8 @@ import "@openzeppelin/contracts/utils/structs/EnumerableSet.sol";
 /// @title WrappedHive - HIVE or HBD of the Hive blockchain on Ethereum
 /// @notice One contract for each of the two tokens. The operators of the bridge govern it
 /// with signatures, which anyone can send
-/// @dev The operators sign the keccak256 hash of the values with a ; between them, without a
-/// prefix. Only one value of a message can have a variable length, otherwise two different
-/// messages could have the same bytes
+/// @dev The operators sign EIP-712 typed data with the domain of ERC20Permit: the name of the
+/// token, version 1, the chain and this contract. The type of each message is in its function
 contract WrappedHive is ERC20, ERC20Permit, Pausable {
     using EnumerableSet for EnumerableSet.AddressSet;
 
@@ -97,7 +96,6 @@ contract WrappedHive is ERC20, ERC20Permit, Pausable {
     // All of them also work during a pause, so that stolen keys can be removed before its end
 
     /// @notice Changes how many signatures are needed
-    /// @dev Message: "updateMultisigThreshold;{newThreshold};{startedAt};{contract};{chainId}"
     function updateMultisigThreshold(
         uint8 newThreshold,
         uint256 startedAt,
@@ -107,7 +105,12 @@ contract WrappedHive is ERC20, ERC20Permit, Pausable {
             "threshold",
             // A higher one needs as many as it asks for, so it can be reached after this
             newThreshold > multisigThreshold ? newThreshold : multisigThreshold,
-            abi.encodePacked("updateMultisigThreshold;", newThreshold),
+            abi.encode(
+                keccak256(
+                    "UpdateMultisigThreshold(uint8 newThreshold,uint256 startedAt)"
+                ),
+                newThreshold
+            ),
             startedAt,
             signatures
         );
@@ -118,7 +121,6 @@ contract WrappedHive is ERC20, ERC20Permit, Pausable {
     /// removed first, the others could be too few to add the new one
     /// @param addr The new key, which can't be the one of any present signer
     /// @param username Hive username of the operator (3-16 characters)
-    /// @dev Message: "addSigner;{addr};{username};{startedAt};{contract};{chainId}"
     function addSigner(
         address addr,
         string calldata username,
@@ -128,7 +130,13 @@ contract WrappedHive is ERC20, ERC20Permit, Pausable {
         _checkProposal(
             keccak256(bytes(username)),
             multisigThreshold,
-            abi.encodePacked("addSigner;", addr, ";", username),
+            abi.encode(
+                keccak256(
+                    "AddSigner(address addr,string username,uint256 startedAt)"
+                ),
+                addr,
+                keccak256(bytes(username))
+            ),
             startedAt,
             signatures
         );
@@ -140,7 +148,6 @@ contract WrappedHive is ERC20, ERC20Permit, Pausable {
     }
 
     /// @notice Removes an operator. The others must be enough for the threshold
-    /// @dev Message: "removeSigner;{username};{startedAt};{contract};{chainId}"
     function removeSigner(
         string calldata username,
         uint256 startedAt,
@@ -151,7 +158,10 @@ contract WrappedHive is ERC20, ERC20Permit, Pausable {
         _checkProposal(
             keccak256(bytes(username)),
             multisigThreshold,
-            abi.encodePacked("removeSigner;", username),
+            abi.encode(
+                keccak256("RemoveSigner(string username,uint256 startedAt)"),
+                keccak256(bytes(username))
+            ),
             startedAt,
             signatures
         );
@@ -159,9 +169,14 @@ contract WrappedHive is ERC20, ERC20Permit, Pausable {
 
     /// @notice Stops every wrap, unwrap and transfer. One signer is enough, because it is
     /// urgent. The others can still remove a bad one during the pause, and only then end it
-    /// @dev Message: "pause;{startedAt};{contract};{chainId}"
     function pause(uint256 startedAt, bytes[] calldata signatures) external {
-        _checkProposal("pause", 1, "pause", startedAt, signatures);
+        _checkProposal(
+            "pause",
+            1,
+            abi.encode(keccak256("Pause(uint256 startedAt)")),
+            startedAt,
+            signatures
+        );
         // Another one during a pause only stops the votes for the end which started before it
         if (!paused()) {
             _pause();
@@ -169,12 +184,11 @@ contract WrappedHive is ERC20, ERC20Permit, Pausable {
     }
 
     /// @notice Ends the pause
-    /// @dev Message: "unpause;{startedAt};{contract};{chainId}"
     function unpause(uint256 startedAt, bytes[] calldata signatures) external {
         _checkProposal(
             "pause",
             multisigThreshold,
-            "unpause",
+            abi.encode(keccak256("Unpause(uint256 startedAt)")),
             startedAt,
             signatures
         );
@@ -182,7 +196,6 @@ contract WrappedHive is ERC20, ERC20Permit, Pausable {
     }
 
     /// @notice Claims a deposit on Hive. Only the address in its memo can do it
-    /// @dev Message: "wrap;{address};{amount};{trx_id};{op_in_trx};{deadline};{contract};{chainId}"
     /// @param amount Token amount (3 decimals, e.g., 1.000 HIVE = 1000)
     /// @param trx_id Transaction ID of the deposit on Hive
     /// @param op_in_trx Position of the transfer in the transaction
@@ -198,16 +211,14 @@ contract WrappedHive is ERC20, ERC20Permit, Pausable {
         require(block.timestamp <= deadline, ClaimExpired());
         _checkSignatures(
             multisigThreshold,
-            abi.encodePacked(
-                "wrap;",
+            abi.encode(
+                keccak256(
+                    "Wrap(address recipient,uint256 amount,string trxId,uint32 opInTrx,uint256 deadline)"
+                ),
                 msg.sender,
-                ";",
                 amount,
-                ";",
-                trx_id,
-                ";",
+                keccak256(bytes(trx_id)),
                 op_in_trx,
-                ";",
                 deadline
             ),
             signatures
@@ -279,6 +290,7 @@ contract WrappedHive is ERC20, ERC20Permit, Pausable {
     /// @dev Every proposal works once and for one day, the same as in the nodes. After that
     /// its signatures are useless, also when it never had enough of them. One from the future
     /// would block its subject until then
+    /// @param action The type and the values, without startedAt which is the last of each type
     function _checkProposal(
         bytes32 subject,
         uint256 needed,
@@ -294,7 +306,7 @@ contract WrappedHive is ERC20, ERC20Permit, Pausable {
         );
         _checkSignatures(
             needed,
-            abi.encodePacked(action, ";", startedAt),
+            abi.encodePacked(action, startedAt),
             signatures
         );
         lastProposal[subject] = startedAt;
@@ -302,15 +314,13 @@ contract WrappedHive is ERC20, ERC20Permit, Pausable {
 
     /// @dev Skips the signatures which don't count, because one of a removed signer must not
     /// stop a claim or a pause. Stops as soon as there are enough
-    /// @param message What was signed, without the contract and the chain id at its end
+    /// @param message The hash of the type and the values, a string as its hash
     function _checkSignatures(
         uint256 needed,
         bytes memory message,
         bytes[] calldata signatures
     ) private view {
-        bytes32 hash = keccak256(
-            abi.encodePacked(message, ";", address(this), ";", block.chainid)
-        );
+        bytes32 hash = _hashTypedDataV4(keccak256(message));
         address[] memory seen = new address[](needed);
         uint256 count = 0;
         for (uint256 i = 0; i < signatures.length && count < seen.length; i++) {
