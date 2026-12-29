@@ -197,7 +197,9 @@ describe('WrappedHive', () => {
     )
     const signatures = await signWrap(address, 5000n, [2, 0])
     await viem.assertions.emitWithArgs(
-      write.wrap([user.address, 5000n, TRX, 0, END, signatures]),
+      write.wrap([user.address, 5000n, TRX, 0, END, signatures], {
+        account: other,
+      }),
       contract,
       'Wrap',
       [getAddress(user.address), 5000n, TRX, 0]
