@@ -19,7 +19,7 @@ Always keep the threshold below the number of signers. Otherwise one lost key or
 
 ## Development
 
-Node.js 22 or newer.
+Node.js 22.13 or newer.
 
 ```sh
 npm ci

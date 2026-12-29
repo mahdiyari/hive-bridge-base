@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "description": "The contract of wrapped HIVE and HBD on Base",
   "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
   "scripts": {
     "build": "hardhat build",
     "test": "hardhat test nodejs",
