@@ -318,15 +318,48 @@ describe('WrappedHive', () => {
       write.unwrap([1000n, 'alice']),
       contract,
       'Unwrap',
-      [getAddress(user.address), 1000n, 'alice']
+      [1n, getAddress(user.address), 1000n, 'alice']
     )
     assert.equal(await read.totalSupply(), 3000n)
     assert.equal(await read.balanceOf([user.address]), 3000n)
   })
 
+  it('keeps a list of the burns for the nodes', async () => {
+    const { read, write } = await deployWithTokens(10000n)
+    const MAX = 2n ** 256n - 1n
+    assert.equal(await read.burnCount(), 0n)
+    assert.deepEqual(await read.getBurns([0n, MAX]), [])
+    const start = await now()
+    const burns = ['alice', 'b'.repeat(512), 'carol'].map((username, i) => ({
+      amount: 1000n + BigInt(i),
+      time: start + 10n * BigInt(i),
+      username,
+    }))
+    for (const { amount, time, username } of burns) {
+      await networkHelpers.time.setNextBlockTimestamp(time)
+      await write.unwrap([amount, username])
+    }
+    assert.equal(await read.burnCount(), 3n)
+    for (const [from, limit, expected] of [
+      [0n, 3n, burns],
+      [0n, 2n, burns.slice(0, 2)],
+      [1n, 1n, burns.slice(1, 2)],
+      [0n, 0n, []],
+      // At the end, after it and far behind it
+      [2n, 2n, burns.slice(2)],
+      [3n, 1n, []],
+      [4n, 1n, []],
+      [MAX, MAX, []],
+      [1n, MAX, burns.slice(1)],
+    ] as const) {
+      assert.deepEqual(await read.getBurns([from, limit]), expected)
+    }
+  })
+
   it('moves no tokens during a pause', async () => {
-    const contract = await deployWithTokens(5000n)
-    const { address, write } = contract
+    const contract = await deployWithTokens(6000n)
+    const { address, read, write } = contract
+    await write.unwrap([1000n, 'alice'])
     await propose(contract, 'pause')
     const more = await signWrap(address, 5000n, [0, 1], { op: 1 })
     for (const call of [
@@ -336,6 +369,9 @@ describe('WrappedHive', () => {
     ]) {
       await revertWithCustomError(call(), contract, 'EnforcedPause')
     }
+    // The nodes still read the burns
+    assert.equal(await read.burnCount(), 1n)
+    assert.equal((await read.getBurns([0n, 1n])).length, 1)
     await propose(contract, 'unpause')
     await write.wrap([user.address, 5000n, TRX, 1, END, more])
     await write.transfer([other.address, 1n])

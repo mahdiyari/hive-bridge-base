@@ -5,6 +5,7 @@ import "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import "@openzeppelin/contracts/token/ERC20/extensions/ERC20Permit.sol";
 import "@openzeppelin/contracts/utils/Pausable.sol";
 import "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
+import "@openzeppelin/contracts/utils/math/Math.sol";
 import "@openzeppelin/contracts/utils/structs/EnumerableSet.sol";
 
 /// @title WrappedHive - HIVE or HBD of the Hive blockchain on Ethereum
@@ -43,8 +44,24 @@ contract WrappedHive is ERC20, ERC20Permit, Pausable {
     /// finished one to stop the removal of his key
     mapping(bytes32 subject => uint256 startedAt) public lastProposal;
 
-    /// @notice The nodes pay out every burn on Hive
-    event Unwrap(address indexed messenger, uint256 amount, string username);
+    /// @notice A burn, which the nodes pay out on Hive
+    struct Burn {
+        uint256 amount;
+        uint256 time;
+        string username;
+    }
+
+    /// @dev Everyone reads them with getBurns(). The nodes would need too many requests to
+    /// find the events in all the blocks
+    Burn[] private burns;
+
+    /// @param id The index in the list of the burns
+    event Unwrap(
+        uint256 indexed id,
+        address indexed messenger,
+        uint256 amount,
+        string username
+    );
 
     /// @notice A deposit was minted
     event Wrap(
@@ -241,7 +258,27 @@ contract WrappedHive is ERC20, ERC20Permit, Pausable {
         require(len >= 1 && len <= 512, InvalidUsername());
         require(amount >= MIN_UNWRAP, AmountTooLow());
         _burn(msg.sender, amount);
-        emit Unwrap(msg.sender, amount, username);
+        emit Unwrap(burns.length, msg.sender, amount, username);
+        burns.push(
+            Burn({amount: amount, time: block.timestamp, username: username})
+        );
+    }
+
+    function burnCount() external view returns (uint256) {
+        return burns.length;
+    }
+
+    /// @notice The burns from the index `from` on, the oldest first. Fewer than `limit` or none
+    /// at the end of the list
+    function getBurns(
+        uint256 from,
+        uint256 limit
+    ) external view returns (Burn[] memory page) {
+        uint256 left = Math.saturatingSub(burns.length, from);
+        page = new Burn[](Math.min(limit, left));
+        for (uint256 i = 0; i < page.length; i++) {
+            page[i] = burns[from + i];
+        }
     }
 
     /// @notice The same as HIVE and HBD
