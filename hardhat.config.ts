@@ -13,17 +13,17 @@ export default defineConfig({
   solidity: { profiles: { default: solc, production: solc } },
   verify: { etherscan: { apiKey: configVariable('ETHERSCAN_API_KEY') } },
   networks: {
-    sepolia: {
+    baseSepolia: {
       type: 'http',
-      chainType: 'l1',
-      url: configVariable('SEPOLIA_RPC_URL'),
-      accounts: [configVariable('SEPOLIA_PRIVATE_KEY')],
+      chainType: 'op',
+      url: configVariable('BASE_SEPOLIA_RPC_URL'),
+      accounts: [configVariable('BASE_SEPOLIA_PRIVATE_KEY')],
     },
-    mainnet: {
+    base: {
       type: 'http',
-      chainType: 'l1',
-      url: configVariable('MAINNET_RPC_URL'),
-      accounts: [configVariable('MAINNET_PRIVATE_KEY')],
+      chainType: 'op',
+      url: configVariable('BASE_RPC_URL'),
+      accounts: [configVariable('BASE_PRIVATE_KEY')],
     },
   },
 })

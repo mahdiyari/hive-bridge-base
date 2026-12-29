@@ -24,11 +24,11 @@
     "url": "https://github.com/mahdiyari/hive-bridge-base.git"
   },
   "devDependencies": {
-    "@nomicfoundation/hardhat-ignition": "^3.0.6",
-    "@nomicfoundation/hardhat-toolbox-viem": "^5.0.1",
+    "@nomicfoundation/hardhat-ignition": "^3.1.11",
+    "@nomicfoundation/hardhat-toolbox-viem": "^5.0.7",
     "@openzeppelin/contracts": "^5.4.0",
     "@types/node": "^22.19.3",
-    "hardhat": "^3.1.0",
+    "hardhat": "^3.25.0",
     "typescript": "~5.8.0",
     "viem": "^2.43.3"
   }

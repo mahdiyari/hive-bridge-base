@@ -14,7 +14,10 @@ import {
 import { privateKeyToAccount } from 'viem/accounts'
 import WrappedHiveModule from '../ignition/modules/WrappedHive.js'
 
-const { ignition, networkHelpers, viem } = await network.connect()
+// Base is a chain of the OP type
+const { ignition, networkHelpers, viem } = await network.create({
+  chainType: 'op',
+})
 const { revertWithCustomError } = viem.assertions
 const publicClient = await viem.getPublicClient()
 const chainId = await publicClient.getChainId()
