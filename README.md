@@ -63,7 +63,7 @@ The contract can't be changed later, and nobody has special rights on it, also n
    npx hardhat ignition verify chain-84532 --network baseSepolia
    ```
 
-   After a lost connection run the same command again, it goes on where it stopped. If you changed the parameters, if it still fails, or for new contracts on the same network, add `--deployment-id <new name>` to `deploy`, and use this name for `verify`.
+   After a lost connection run the same command again, it goes on where it stopped. If it says `HHE10410`, run the `track-tx` command which it shows, and then deploy again. If you changed the parameters, if it still fails, or for new contracts on the same network, add `--deployment-id <new name>` to `deploy`, and use this name for `verify`.
 
 3. Commit `ignition/parameters.json` and `ignition/deployments`.
 4. Every operator checks both contracts on Basescan: the source is verified and the same as here, and `name`, `symbol`, `getAllSigners` and `multisigThreshold` are what was agreed. `totalSupply` must be 0.
