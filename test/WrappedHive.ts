@@ -26,7 +26,7 @@ const operators = ['alice', 'bob', 'carol', 'dave', 'eve'].map(
   })
 )
 const TRX = 'ab'.repeat(20)
-/** Of the claims, a month from now */
+/** Of the mints, a month from now */
 const END = BigInt(await networkHelpers.time.latest()) + 30n * 86400n
 
 type Value = [type: string, value: unknown]
@@ -136,7 +136,7 @@ const deploy = (signers = toSigners(0, 1, 2), threshold = 2) =>
 const deployWithTokens = async (amount: bigint) => {
   const contract = await deploy()
   const signatures = await signWrap(contract.address, amount, [0, 1])
-  await contract.write.wrap([amount, TRX, 0, END, signatures])
+  await contract.write.wrap([user.address, amount, TRX, 0, END, signatures])
   return contract
 }
 
@@ -180,7 +180,7 @@ describe('WrappedHive', () => {
     for (const signers of [[], [0], [0, 0], [0, 3], [3, 0, 0, 3]]) {
       const signatures = await signWrap(address, 5000n, signers)
       await revertWithCustomError(
-        write.wrap([5000n, TRX, 0, END, signatures]),
+        write.wrap([user.address, 5000n, TRX, 0, END, signatures]),
         contract,
         'NotEnoughSignatures'
       )
@@ -188,13 +188,13 @@ describe('WrappedHive', () => {
     const strict = await deploy(undefined, 3)
     const twice = await signWrap(strict.address, 5000n, [0, 1, 1, 0])
     await revertWithCustomError(
-      strict.write.wrap([5000n, TRX, 0, END, twice]),
+      strict.write.wrap([user.address, 5000n, TRX, 0, END, twice]),
       strict,
       'NotEnoughSignatures'
     )
     const signatures = await signWrap(address, 5000n, [2, 0])
     await viem.assertions.emitWithArgs(
-      write.wrap([5000n, TRX, 0, END, signatures]),
+      write.wrap([user.address, 5000n, TRX, 0, END, signatures]),
       contract,
       'Wrap',
       [getAddress(user.address), 5000n, TRX, 0]
@@ -228,30 +228,32 @@ describe('WrappedHive', () => {
     ]
     for (const signature of bad) {
       await revertWithCustomError(
-        write.wrap([5000n, TRX, 0, END, [alice, signature]]),
+        write.wrap([user.address, 5000n, TRX, 0, END, [alice, signature]]),
         contract,
         'NotEnoughSignatures'
       )
     }
-    await write.wrap([5000n, TRX, 0, END, [...bad, bob]])
+    await write.wrap([user.address, 5000n, TRX, 0, END, [...bad, bob]])
   })
 
   it('mints only what was signed, and only once', async () => {
     const contract = await deploy()
-    const { address, write } = contract
+    const { address, read, write } = contract
     const signatures = await signWrap(address, 5000n, [0, 1])
     const refuses = (
       args: Parameters<typeof write.wrap>[0],
-      error: 'NotEnoughSignatures' | 'AlreadyMinted' = 'NotEnoughSignatures',
-      options = {}
-    ) => revertWithCustomError(write.wrap(args, options), contract, error)
-    await refuses([5001n, TRX, 0, END, signatures])
-    await refuses([5000n, 'cd'.repeat(20), 0, END, signatures])
-    await refuses([5000n, TRX, 1, END, signatures])
-    await refuses([5000n, TRX, 0, END + 1n, signatures])
-    await refuses([5000n, TRX, 0, END, signatures], undefined, {
-      account: other,
-    })
+      error: 'NotEnoughSignatures' | 'AlreadyMinted' = 'NotEnoughSignatures'
+    ) =>
+      revertWithCustomError(
+        write.wrap(args, { account: other }),
+        contract,
+        error
+      )
+    await refuses([user.address, 5001n, TRX, 0, END, signatures])
+    await refuses([user.address, 5000n, 'cd'.repeat(20), 0, END, signatures])
+    await refuses([user.address, 5000n, TRX, 1, END, signatures])
+    await refuses([user.address, 5000n, TRX, 0, END + 1n, signatures])
+    await refuses([other.address, 5000n, TRX, 0, END, signatures])
     // Signed for another contract or another chain
     const elsewhere = (await deploy()).address
     const options = { chain: chainId + 1 }
@@ -259,14 +261,24 @@ describe('WrappedHive', () => {
       await signWrap(elsewhere, 5000n, [0, 1]),
       await signWrap(address, 5000n, [0, 1], options),
     ]) {
-      await refuses([5000n, TRX, 0, END, bad])
+      await refuses([user.address, 5000n, TRX, 0, END, bad])
     }
-    await write.wrap([5000n, TRX, 0, END, signatures])
-    await refuses([5000n, TRX, 0, END, signatures], 'AlreadyMinted')
+    // Anyone can send it, and the tokens still go to the recipient
+    await write.wrap([user.address, 5000n, TRX, 0, END, signatures], {
+      account: other,
+    })
+    assert.equal(await read.balanceOf([user.address]), 5000n)
+    assert.equal(await read.totalSupply(), 5000n)
+    await refuses(
+      [user.address, 5000n, TRX, 0, END, signatures],
+      'AlreadyMinted'
+    )
+    // Found out before the signatures, which cost the most gas
+    await refuses([user.address, 5000n, TRX, 0, END, []], 'AlreadyMinted')
     // Another deposit in the same transaction
     const second = await signWrap(address, 5000n, [0, 1], { op: 1 })
-    await write.wrap([5000n, TRX, 1, END, second])
-    await refuses([5000n, TRX, 1, END, second], 'AlreadyMinted')
+    await write.wrap([user.address, 5000n, TRX, 1, END, second])
+    await refuses([user.address, 5000n, TRX, 1, END, second], 'AlreadyMinted')
   })
 
   it('mints until the deadline', async () => {
@@ -279,10 +291,10 @@ describe('WrappedHive', () => {
       await signWrap(address, 5000n, [0, 1], { end, op: 1 }),
     ]
     await time.setNextBlockTimestamp(end)
-    await write.wrap([5000n, TRX, 0, end, first])
+    await write.wrap([user.address, 5000n, TRX, 0, end, first])
     await time.setNextBlockTimestamp(end + 1n)
     await revertWithCustomError(
-      write.wrap([5000n, TRX, 1, end, second]),
+      write.wrap([user.address, 5000n, TRX, 1, end, second]),
       contract,
       'ClaimExpired'
     )
@@ -318,14 +330,14 @@ describe('WrappedHive', () => {
     await propose(contract, 'pause')
     const more = await signWrap(address, 5000n, [0, 1], { op: 1 })
     for (const call of [
-      () => write.wrap([5000n, TRX, 1, END, more]),
+      () => write.wrap([user.address, 5000n, TRX, 1, END, more]),
       () => write.unwrap([5000n, 'alice']),
       () => write.transfer([other.address, 1n]),
     ]) {
       await revertWithCustomError(call(), contract, 'EnforcedPause')
     }
     await propose(contract, 'unpause')
-    await write.wrap([5000n, TRX, 1, END, more])
+    await write.wrap([user.address, 5000n, TRX, 1, END, more])
     await write.transfer([other.address, 1n])
   })
 
@@ -488,11 +500,12 @@ describe('WrappedHive', () => {
     )
     const old = await signWrap(address, 5000n, [0, 1])
     await revertWithCustomError(
-      write.wrap([5000n, TRX, 0, END, old]),
+      write.wrap([user.address, 5000n, TRX, 0, END, old]),
       contract,
       'NotEnoughSignatures'
     )
     await write.wrap([
+      user.address,
       5000n,
       TRX,
       0,
@@ -534,12 +547,12 @@ describe('WrappedHive', () => {
     )
     const both = await signWrap(address, 5000n, [1, 3])
     await revertWithCustomError(
-      write.wrap([5000n, TRX, 0, END, both]),
+      write.wrap([user.address, 5000n, TRX, 0, END, both]),
       contract,
       'NotEnoughSignatures'
     )
     const good = await signWrap(address, 5000n, [3, 0])
-    await write.wrap([5000n, TRX, 0, END, good])
+    await write.wrap([user.address, 5000n, TRX, 0, END, good])
     // A vote from before can't bring the old key back
     await revertWithCustomError(
       at(4, 1, [0, 3]),
@@ -567,7 +580,7 @@ describe('WrappedHive', () => {
     await propose(contract, 'updateMultisigThreshold', [['uint8', 2]], [0, 3])
     await propose(contract, 'unpause', [], [0, 3])
     await revertWithCustomError(
-      write.wrap([10n ** 12n, TRX, 0, END, forged]),
+      write.wrap([user.address, 10n ** 12n, TRX, 0, END, forged]),
       contract,
       'NotEnoughSignatures'
     )

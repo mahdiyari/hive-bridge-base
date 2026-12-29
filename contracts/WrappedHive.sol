@@ -15,9 +15,8 @@ import "@openzeppelin/contracts/utils/structs/EnumerableSet.sol";
 contract WrappedHive is ERC20, ERC20Permit, Pausable {
     using EnumerableSet for EnumerableSet.AddressSet;
 
-    /// @notice The claimed deposits, by the transaction on Hive and the operation in it
-    mapping(string trx_id => mapping(uint32 op_in_trx => bool))
-        public hasMinted;
+    /// @notice The minted deposits, by the transaction on Hive and the operation in it
+    mapping(string trxId => mapping(uint32 opInTrx => bool)) public hasMinted;
 
     /// @notice The least that can be unwrapped (3 decimals), because every payout costs
     /// the treasury a transaction on Hive
@@ -47,7 +46,7 @@ contract WrappedHive is ERC20, ERC20Permit, Pausable {
     /// @notice The nodes pay out every burn on Hive
     event Unwrap(address indexed messenger, uint256 amount, string username);
 
-    /// @notice A deposit was claimed
+    /// @notice A deposit was minted
     event Wrap(
         address indexed recipient,
         uint256 amount,
@@ -69,7 +68,7 @@ contract WrappedHive is ERC20, ERC20Permit, Pausable {
     /// @notice The threshold must be from 1 to the number of signers
     error InvalidThreshold();
     error InvalidUsername();
-    /// @notice The time for the claim of this deposit is over
+    /// @notice The time for the mint of this deposit is over
     error ClaimExpired();
     error AlreadyMinted();
     error MustBeNonZero();
@@ -195,38 +194,42 @@ contract WrappedHive is ERC20, ERC20Permit, Pausable {
         _unpause();
     }
 
-    /// @notice Claims a deposit on Hive. Only the address in its memo can do it
+    /// @notice Mints a deposit on Hive. Anyone can send the signatures, and the tokens always
+    /// go to the recipient which the operators signed
+    /// @param recipient The address in the memo of the deposit
     /// @param amount Token amount (3 decimals, e.g., 1.000 HIVE = 1000)
-    /// @param trx_id Transaction ID of the deposit on Hive
-    /// @param op_in_trx Position of the transfer in the transaction
-    /// @param deadline Last second for the claim. A pause doesn't extend it. After it the
+    /// @param trxId Transaction ID of the deposit on Hive
+    /// @param opInTrx Position of the transfer in the transaction
+    /// @param deadline Last second for the mint. A pause doesn't extend it. After it the
     /// operators can safely pay the deposit back on Hive if hasMinted is still false
     function wrap(
+        address recipient,
         uint256 amount,
-        string calldata trx_id,
-        uint32 op_in_trx,
+        string calldata trxId,
+        uint32 opInTrx,
         uint256 deadline,
         bytes[] calldata signatures
     ) external {
         require(block.timestamp <= deadline, ClaimExpired());
+        // Before the signatures, so if two nodes send the same mint the second fails cheaply
+        require(!hasMinted[trxId][opInTrx], AlreadyMinted());
         _checkSignatures(
             multisigThreshold,
             abi.encode(
                 keccak256(
                     "Wrap(address recipient,uint256 amount,string trxId,uint32 opInTrx,uint256 deadline)"
                 ),
-                msg.sender,
+                recipient,
                 amount,
-                keccak256(bytes(trx_id)),
-                op_in_trx,
+                keccak256(bytes(trxId)),
+                opInTrx,
                 deadline
             ),
             signatures
         );
-        require(!hasMinted[trx_id][op_in_trx], AlreadyMinted());
-        hasMinted[trx_id][op_in_trx] = true;
-        _mint(msg.sender, amount);
-        emit Wrap(msg.sender, amount, trx_id, op_in_trx);
+        hasMinted[trxId][opInTrx] = true;
+        _mint(recipient, amount);
+        emit Wrap(recipient, amount, trxId, opInTrx);
     }
 
     /// @notice Burns tokens, and the operators pay the same amount on Hive
@@ -313,7 +316,7 @@ contract WrappedHive is ERC20, ERC20Permit, Pausable {
     }
 
     /// @dev Skips the signatures which don't count, because one of a removed signer must not
-    /// stop a claim or a pause. Stops as soon as there are enough
+    /// stop a mint or a pause. Stops as soon as there are enough
     /// @param message The hash of the type and the values, a string as its hash
     function _checkSignatures(
         uint256 needed,
