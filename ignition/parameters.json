@@ -1,0 +1,10 @@
+{
+    "WrappedHive": {
+    "signers": [
+        { "username": "bridge2", "addr": "0xdaFee37b351Db49C3F3D1C01e75fbbbAbA65e68c" },
+        { "username": "bridge5", "addr": "0x1856E0546ea62610239b855636AaFc6fB9F01357" },
+        { "username": "bridge6", "addr": "0x0550349c4a28B0151fe12696A58D81F4D06f180A" }
+    ],
+    "threshold": 2
+    }
+}

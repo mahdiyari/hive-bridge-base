@@ -34,5 +34,8 @@
     "hardhat": "^3.25.0",
     "typescript": "~5.8.0",
     "viem": "^2.43.3"
+  },
+  "dependencies": {
+    "hive-tx": "^8.0.0"
   }
 }
