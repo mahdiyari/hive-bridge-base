@@ -2,7 +2,7 @@ import hardhatToolboxViemPlugin from '@nomicfoundation/hardhat-toolbox-viem'
 import { configVariable, defineConfig } from 'hardhat/config'
 
 const solc = {
-  version: '0.8.30',
+  version: '0.8.39',
   settings: { optimizer: { enabled: true, runs: 200 } },
 }
 
